@@ -24,8 +24,17 @@ profile.cov
 go.work
 go.work.sum
 
-# env file
+# Secrets and sensitive files
 .env
+.env.*
+!.env.example
+.envrc
+**/.env
+**/.env.local
+**/.env.*.local
+**/certs/
+**/*key*.pem
+**/*.pem
 
 .gocache 
 
@@ -107,11 +116,6 @@ web_modules/
 # Yarn Integrity file
 .yarn-integrity
 
-# dotenv environment variable files
-.env
-.env.*
-!.env.example
-
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache
@@ -189,3 +193,10 @@ go_interview_prep/.idea/go.imports.xml
 go_interview_prep/.idea/modules.xml
 go_interview_prep/.idea/vcs.xml
 .DS_Store
+go_interview_prep/learnGoWithTests/resume/Ayo_Ademilua_Resume_01.pdf
+go_interview_prep/learnGoWithTests/resume/Yassir_Resume_Improvement_Recommendations.md
+
+
+go_interview_prep/learnGoWithTests/http_crud/certs/key.pem
+go_interview_prep/learnGoWithTests/http_client/certs/cert.pem
+go_interview_prep/learnGoWithTests/http_client/certs/key.pem
