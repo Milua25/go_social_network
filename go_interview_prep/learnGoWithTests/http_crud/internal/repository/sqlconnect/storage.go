@@ -3,7 +3,7 @@ package sqlconnect
 import (
 	"context"
 	"database/sql"
-	"log"
+	"log/slog"
 
 	"github.com/Milua25/go_interview_prep/learnGoWithTests/http_crud/internal/models"
 )
@@ -34,26 +34,25 @@ type Storage struct {
 	}
 }
 
-func NewStorage(db *sql.DB) Storage {
+func NewStorage(db *sql.DB, logger *slog.Logger) Storage {
 	return Storage{
-		Students:   &studentStorage{db: db},
-		Teachers:   &teacherStorage{db: db},
-		Executives: &executiveStorage{db: db},
+		Students:   &studentStorage{db: db, logger: logger},
+		Teachers:   &teacherStorage{db: db, logger: logger},
+		Executives: &executiveStorage{db: db, logger: logger},
 	}
 }
 
-// with transaction
-func WithTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
+// WithTx runs fn inside a transaction. The logger is used for transaction lifecycle logs.
+func WithTx(ctx context.Context, db *sql.DB, logger *slog.Logger, fn func(*sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		log.Printf("Failed to begin transaction: %v", err)
+		logger.Error("failed to begin transaction", "error", err)
 		return err
 	}
 	if err := fn(tx); err != nil {
 		_ = tx.Rollback()
-		log.Printf("Transaction rolled back due to error: %v", err)
+		logger.Error("transaction rolled back", "error", err)
 		return err
 	}
-
 	return tx.Commit()
 }

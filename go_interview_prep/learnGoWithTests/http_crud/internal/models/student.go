@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"log/slog"
+	"strconv"
+	"time"
+)
 
 type Student struct {
 	ID        int       `json:"id"`
@@ -25,4 +29,15 @@ type StudentSortParams struct {
 	SortBy []string `json:"sort_by,omitempty"`
 	Limit  int      `json:"limit,omitempty"`
 	Offset int      `json:"offset,omitempty"`
+}
+
+func (s *Student) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("id", strconv.Itoa(s.ID)),
+		slog.String("first_name", s.FirstName),
+		slog.String("last_name", s.LastName),
+		slog.String("email", s.Email),
+		slog.String("class", s.Class),
+		slog.String("age", strconv.Itoa(s.Age)),
+	)
 }

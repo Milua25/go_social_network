@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Milua25/go_interview_prep/learnGoWithTests/http_crud/internal/middlewares"
@@ -30,14 +32,60 @@ func main() {
 	loadEnv()
 
 	var (
-		dbHost     = os.Getenv("DB_HOST")
-		dbPort     = os.Getenv("DB_PORT")
-		dbUser     = os.Getenv("DB_USER")
-		dbPassword = os.Getenv("DB_PASSWORD")
-		dbName     = os.Getenv("DB_NAME")
+		dbHost      = os.Getenv("DB_HOST")
+		dbPort      = os.Getenv("DB_PORT")
+		dbUser      = os.Getenv("DB_USER")
+		dbPassword  = os.Getenv("DB_PASSWORD")
+		dbName      = os.Getenv("DB_NAME")
+		logLevelStr = os.Getenv("LOG_LEVEL")
+		logFilePath = os.Getenv("LOG_FILE")
 	)
 
+	// create a logger
+	logLevel := &slog.LevelVar{}
+
+	// switch case for the log level
+	switch strings.ToUpper(logLevelStr) {
+	case "DEBUG":
+		logLevel.Set(slog.LevelDebug)
+	case "INFO":
+		logLevel.Set(slog.LevelInfo)
+	case "WARN":
+		logLevel.Set(slog.LevelWarn)
+	case "ERROR":
+		logLevel.Set(slog.LevelError)
+	default:
+		logLevel.Set(slog.LevelInfo)
+	}
+
 	validate := validator.New()
+
+	logOptions := slog.HandlerOptions{
+		Level: logLevel,
+	}
+	log.Println("Log level:", logLevel.String())
+
+	// Console: pretty handler; optional file: JSON handler
+	consoleHandler := utils.NewPrettySlogHandler(os.Stdout, utils.PrettySlogHandlerOptions{
+		SlogOptions: logOptions,
+	})
+	var loggerHandler slog.Handler = consoleHandler
+	if logFilePath != "" {
+		if err := os.MkdirAll(filepath.Dir(logFilePath), 0755); err != nil {
+			log.Fatalf("create log directory: %v", err)
+		}
+		logFile, err := os.OpenFile(logFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		if err != nil {
+			log.Fatalf("open log file: %v", err)
+		}
+		defer logFile.Close()
+		fileHandler := slog.NewJSONHandler(logFile, &logOptions)
+		loggerHandler = utils.NewMultiHandler(consoleHandler, fileHandler)
+	}
+	logger := slog.New(loggerHandler)
+
+	// set the logger as the default logger
+	slog.SetDefault(logger)
 
 	//add tls
 	certFile := filepath.Join("certs", "cert.pem")
@@ -72,35 +120,34 @@ func main() {
 			maxIdleConns: 5,
 			maxIdleTime:  "10m",
 		},
+		logger: logger,
 	}
 
 	// connect to the database
-	db, err := sqlconnect.ConnectDB(cfg.db.addr, cfg.db.maxOpenConns, cfg.db.maxIdleConns, cfg.db.maxIdleTime)
+	db, err := sqlconnect.ConnectDB(cfg.db.addr, cfg.db.maxOpenConns, cfg.db.maxIdleConns, cfg.db.maxIdleTime, cfg.logger)
 	if err != nil || db == nil {
 		log.Fatalln("Error connecting to the database:", err)
 	}
 	defer db.Close()
 
 	// ping the database
-	err = sqlconnect.PingDB(context.Background(), db)
+	err = sqlconnect.PingDB(context.Background(), db, cfg.logger)
 	if err != nil {
 		log.Fatalln("Error pinging the database:", err)
 		os.Exit(1)
 	}
-	log.Println("Database pinged successfully")
 
 	app := &app{
 		config:    cfg,
-		store:     sqlconnect.NewStorage(db),
+		store:     sqlconnect.NewStorage(db, logger),
 		tlsConfig: tlsConfig,
 		validate:  validate,
-
 		// Order matters: security headers first, input sanitization next, rate limiting early,
 		// CORS before body handling, response timing wrapper, compression last so it wraps final output.
 		middlewares: []utils.Middleware{
 			middlewares.SecurityHeaders, // set headers early
 			middlewares.Hpp(hppOptions), // sanitize input
-			middlewares.NewRateLimiter(10, 2*time.Minute).RateLimiterMiddleware,
+			middlewares.NewRateLimiter(10, 2*time.Minute, logger).RateLimiterMiddleware,
 			middlewares.CORSMiddleware,
 			middlewares.ResponseTimeMiddleware,
 			middlewares.CompressionMiddleware,

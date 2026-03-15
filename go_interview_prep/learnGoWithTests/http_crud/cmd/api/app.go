@@ -26,9 +26,10 @@ type app struct {
 }
 
 type config struct {
-	addr string
-	env  string
-	db   dbConfig
+	addr   string
+	env    string
+	db     dbConfig
+	logger *slog.Logger
 }
 
 type dbConfig struct {
@@ -45,12 +46,12 @@ type certConfig struct {
 }
 
 func (a *app) start() {
-	slog.Info(fmt.Sprintf("Starting server... on http://localhost%s", a.config.addr))
+	a.config.logger.Info(fmt.Sprintf("Starting server... on http://localhost%s", a.config.addr))
 
 	//middlewareMux := utils.ApplyMiddlewares(routers.MountHandlers(a.store), a.middlewares...)
 
 	//changing mux handler
-	middlewareMux := utils.ApplyMiddlewares(newrouters.NewRouter(a.store, a.validate), a.middlewares...)
+	middlewareMux := utils.ApplyMiddlewares(newrouters.NewRouter(a.store, a.validate, a.config.logger), a.middlewares...)
 
 	// create a custom HTTP server
 	server := &http.Server{
@@ -60,14 +61,16 @@ func (a *app) start() {
 		WriteTimeout: 15 * time.Second,
 		ReadTimeout:  15 * time.Second,
 		IdleTimeout:  15 * time.Second,
-	}
+		ErrorLog:     slog.NewLogLogger(a.config.logger.Handler(), slog.LevelError)}
 
 	err := http2.ConfigureServer(server, &http2.Server{})
 	if err != nil {
+		a.config.logger.Error("http2 configure server failed", "error", err)
 		log.Fatalln(err)
 	}
 	err = server.ListenAndServeTLS(a.certConfig.certFile, a.certConfig.keyFile)
-	if err != nil {
+	if err != nil && err != http.ErrServerClosed {
+		a.config.logger.Error("server listen failed", "error", err)
 		log.Fatalln(err)
 	}
 }

@@ -1,7 +1,7 @@
 package middlewares
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 	"time"
 )
@@ -17,10 +17,9 @@ type responseWriter struct {
 // override the WriteHeader method to store the status code
 func (rw *responseWriter) WriteHeader(statusCode int) {
 	if rw.written {
-		log.Println("WriteHeader already called")
+		slog.Debug("response write_header already called")
 		return
 	}
-	log.Println("Writing header")
 	rw.statusCode = statusCode
 	rw.written = true
 	rw.ResponseWriter.Header().Set("X-Response-Time", time.Since(rw.start).String())
@@ -47,7 +46,6 @@ func ResponseTimeMiddleware(next http.Handler) http.Handler {
 		rw := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
 
 		next.ServeHTTP(rw, r)
-		log.Printf("%s %s %d %s", r.Method, r.URL.Path, rw.statusCode, time.Since(start))
-
+		slog.Debug("request completed", "method", r.Method, "path", r.URL.Path, "status", rw.statusCode, "duration", time.Since(start))
 	})
 }

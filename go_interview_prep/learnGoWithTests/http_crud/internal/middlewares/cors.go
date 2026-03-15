@@ -1,7 +1,7 @@
 package middlewares
 
 import (
-	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 )
@@ -12,14 +12,19 @@ var serverAddr = "localhost:3000"
 func CORSMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		fmt.Println("Origin:", origin)
+		if origin != "" {
+			slog.Debug("CORS origin", "origin", origin, "path", r.URL.Path)
+		}
 
-		if isAllowedOrigin(origin, allowedOrigins) {
-			// allow the request
-
-		} else {
+		if !isAllowedOrigin(origin, allowedOrigins) {
+			if origin != "" {
+				slog.Warn("CORS origin not allowed", "origin", origin, "path", r.URL.Path)
+			}
 			http.Error(w, "Origin not allowed", http.StatusForbidden)
 			return
+		}
+		if origin != "" {
+			slog.Debug("CORS origin allowed", "origin", origin, "path", r.URL.Path)
 		}
 
 		w.Header().Set("Access-Control-Allow-Origin", origin)

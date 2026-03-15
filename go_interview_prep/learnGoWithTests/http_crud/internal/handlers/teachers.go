@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,6 +17,7 @@ import (
 type TeacherHandler struct {
 	Store    sqlconnect.Storage
 	Validate *validator.Validate
+	Logger   *slog.Logger
 }
 
 // GetAllTeachersHandler Route
@@ -31,8 +32,8 @@ func (h *TeacherHandler) GetAllTeachersHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	log.Println("URL:", r.URL.String())
-	log.Println("Query params:", r.URL.Query())
+	h.Logger.Info("URL:", "url", r.URL.String())
+	h.Logger.Info("Query params:", "query", r.URL.Query())
 
 	var response *customResponse
 
@@ -51,7 +52,7 @@ func (h *TeacherHandler) GetAllTeachersHandler(w http.ResponseWriter, r *http.Re
 			Email:     r.URL.Query().Get("email"),
 		}
 
-		log.Println("Filter:", filter)
+		h.Logger.Debug("filter", "filter", filter)
 
 		limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
 		if err != nil {
@@ -63,7 +64,7 @@ func (h *TeacherHandler) GetAllTeachersHandler(w http.ResponseWriter, r *http.Re
 		}
 
 		sortBy := r.URL.Query().Get("sort_by")
-		log.Println("Sort by:", sortBy)
+		h.Logger.Info("Sort by:", "sort_by", sortBy)
 
 		sortByString := strings.Split(sortBy, ",")
 
@@ -75,6 +76,7 @@ func (h *TeacherHandler) GetAllTeachersHandler(w http.ResponseWriter, r *http.Re
 
 		teachersList, err := h.Store.Teachers.GetAll(ctx, filter, sortParams)
 		if err != nil {
+			h.Logger.Error("Error getting all teachers", "error", err)
 			errorResponse := &errorResponse{
 				Status:  http.StatusInternalServerError,
 				Message: err.Error(),
@@ -126,6 +128,7 @@ func (h *TeacherHandler) GetTeacherByIdHandler(w http.ResponseWriter, req *http.
 	// get teacher by id
 	intId, err := strconv.Atoi(idStr)
 	if err != nil {
+		h.Logger.Debug("get teacher by id invalid id", "id", idStr, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: "Invalid ID",
@@ -133,7 +136,7 @@ func (h *TeacherHandler) GetTeacherByIdHandler(w http.ResponseWriter, req *http.
 		errorResponse.ErrorBadRequest(w)
 		return
 	}
-	log.Println("ID:", intId)
+	h.Logger.Debug("get teacher by id", "id", intId)
 
 	teacher, err := h.Store.Teachers.GetById(ctx, intId)
 	if err != nil {
@@ -145,6 +148,7 @@ func (h *TeacherHandler) GetTeacherByIdHandler(w http.ResponseWriter, req *http.
 			errorResponse.ErrorNotFound(w)
 			return
 		}
+		h.Logger.Error("get teacher by id failed", "id", intId, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: err.Error(),
@@ -152,7 +156,7 @@ func (h *TeacherHandler) GetTeacherByIdHandler(w http.ResponseWriter, req *http.
 		errorResponse.ErrorInternalServer(w)
 		return
 	}
-	log.Println("Teacher:", teacher)
+	h.Logger.Debug("teacher found", "id", teacher.ID)
 	response := &customResponse{
 		Status:  http.StatusOK,
 		Message: "Teacher found",
@@ -185,6 +189,7 @@ func (h *TeacherHandler) AddTeacherHandler(w http.ResponseWriter, req *http.Requ
 	// parse the request body
 	err := json.NewDecoder(req.Body).Decode(&teachersList)
 	if err != nil {
+		h.Logger.Warn("add teacher decode failed", "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: "Invalid request body",
@@ -198,10 +203,10 @@ func (h *TeacherHandler) AddTeacherHandler(w http.ResponseWriter, req *http.Requ
 
 	for _, teacher := range teachersList {
 
-		log.Println("Validating the teacher request body...")
+		h.Logger.Debug("validating teacher request body")
 		err = h.Validate.Struct(teacher)
 		if err != nil {
-			log.Println("Error validating the request body:", err)
+			h.Logger.Error("invalid teacher request body", "error", err)
 			errorResponse := &errorResponse{
 				Status:  http.StatusBadRequest,
 				Message: "Invalid request body",
@@ -209,7 +214,7 @@ func (h *TeacherHandler) AddTeacherHandler(w http.ResponseWriter, req *http.Requ
 			errorResponse.ErrorBadRequest(w)
 			return
 		}
-		log.Println("Teacher validated successfully")
+		h.Logger.Debug("teacher validated")
 		// create the teacher
 		err = h.Store.Teachers.Create(ctx, &teacher)
 		if err != nil {
@@ -228,7 +233,7 @@ func (h *TeacherHandler) AddTeacherHandler(w http.ResponseWriter, req *http.Requ
 			errorResponse.ErrorInternalServer(w)
 			return
 		}
-		log.Println("Teacher created:", teacher)
+		h.Logger.Info("teacher created", "id", teacher.ID)
 		createdTeachersList = append(createdTeachersList, &teacher)
 	}
 	// create a response
@@ -280,9 +285,13 @@ func (h *TeacherHandler) UpdateTeacherHandler(w http.ResponseWriter, req *http.R
 	ctx := req.Context()
 	defer req.Body.Close()
 
-	idStr := strings.TrimPrefix(req.URL.Path, "/update-teacher/")
+	idStr := req.PathValue("id")
+	if idStr == "" {
+		idStr = strings.TrimPrefix(req.URL.Path, "/update-teachers/")
+	}
 	idInt, err := strconv.Atoi(idStr)
 	if err != nil {
+		h.Logger.Debug("update teacher invalid id", "id", idStr, "error", err)
 		errBody := errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: fmt.Sprintf("unable to convert id from string to int: %s", err.Error()),
@@ -296,6 +305,7 @@ func (h *TeacherHandler) UpdateTeacherHandler(w http.ResponseWriter, req *http.R
 
 	err = json.NewDecoder(req.Body).Decode(&updateTeacher)
 	if err != nil {
+		h.Logger.Warn("update teacher decode failed", "id", idInt, "error", err)
 		errBody := errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: fmt.Sprintf("unable to decode the json: %s", err.Error()),
@@ -306,6 +316,7 @@ func (h *TeacherHandler) UpdateTeacherHandler(w http.ResponseWriter, req *http.R
 
 	err = h.Store.Teachers.UpdateById(ctx, idInt, &updateTeacher)
 	if err != nil {
+		h.Logger.Error("update teacher failed", "id", idInt, "error", err)
 		errBody := errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: fmt.Sprintf("unable to update the student: %s", err.Error()),
@@ -313,6 +324,7 @@ func (h *TeacherHandler) UpdateTeacherHandler(w http.ResponseWriter, req *http.R
 		errBody.ErrorInternalServer(w)
 		return
 	}
+	h.Logger.Info("teacher updated", "id", idInt)
 	// set the response
 	response := &customResponse{
 		Status:  http.StatusAccepted,
@@ -346,6 +358,7 @@ func (h *TeacherHandler) PatchTeacherHandler(w http.ResponseWriter, req *http.Re
 		// idStr := strings.TrimPrefix(req.URL.Path, "/patch-teacher/")
 		idInt, err := strconv.Atoi(idStr)
 		if err != nil {
+			h.Logger.Debug("patch teacher invalid id", "id", idStr, "error", err)
 			errBody := errorResponse{
 				Status:  http.StatusBadRequest,
 				Message: fmt.Sprintf("unable to convert id from string to int: %s", err.Error()),
@@ -358,6 +371,7 @@ func (h *TeacherHandler) PatchTeacherHandler(w http.ResponseWriter, req *http.Re
 
 		err = json.NewDecoder(req.Body).Decode(&patchTeacher)
 		if err != nil {
+			h.Logger.Warn("patch teacher decode failed", "id", idInt, "error", err)
 			errBody := errorResponse{
 				Status:  http.StatusInternalServerError,
 				Message: fmt.Sprintf("unable to decode the json: %s", err.Error()),
@@ -368,6 +382,7 @@ func (h *TeacherHandler) PatchTeacherHandler(w http.ResponseWriter, req *http.Re
 
 		err = h.Store.Teachers.PatchById(ctx, idInt, patchTeacher)
 		if err != nil {
+			h.Logger.Error("patch teacher failed", "id", idInt, "error", err)
 			errBody := errorResponse{
 				Status:  http.StatusInternalServerError,
 				Message: fmt.Sprintf("unable to patch the teacher: %s", err.Error()),
@@ -375,6 +390,7 @@ func (h *TeacherHandler) PatchTeacherHandler(w http.ResponseWriter, req *http.Re
 			errBody.ErrorInternalServer(w)
 			return
 		}
+		h.Logger.Info("teacher patched", "id", idInt)
 		// set the response
 		response := &customResponse{
 			Status:  http.StatusAccepted,
@@ -388,6 +404,7 @@ func (h *TeacherHandler) PatchTeacherHandler(w http.ResponseWriter, req *http.Re
 
 		err := json.NewDecoder(req.Body).Decode(&patchTeachers)
 		if err != nil {
+			h.Logger.Warn("patch teachers batch decode failed", "error", err)
 			errBody := errorResponse{
 				Status:  http.StatusInternalServerError,
 				Message: fmt.Sprintf("unable to decode the body json: %s", err.Error()),
@@ -396,9 +413,10 @@ func (h *TeacherHandler) PatchTeacherHandler(w http.ResponseWriter, req *http.Re
 			return
 		}
 
-		log.Println("Patch teachers:", patchTeachers)
+		h.Logger.Debug("patching teachers", "count", len(patchTeachers))
 		err = h.Store.Teachers.PatchByIds(ctx, patchTeachers)
 		if err != nil {
+			h.Logger.Error("patch teachers batch failed", "error", err)
 			errBody := errorResponse{
 				Status:  http.StatusInternalServerError,
 				Message: fmt.Sprintf("unable to patch the teachers: %s", err.Error()),
@@ -406,6 +424,7 @@ func (h *TeacherHandler) PatchTeacherHandler(w http.ResponseWriter, req *http.Re
 			errBody.ErrorInternalServer(w)
 			return
 		}
+		h.Logger.Info("teachers patched", "count", len(patchTeachers))
 		// set the response
 		response := &customResponse{
 			Status:  http.StatusAccepted,
@@ -429,9 +448,13 @@ func (h *TeacherHandler) DeleteTeacherHandler(w http.ResponseWriter, req *http.R
 	ctx := req.Context()
 	defer req.Body.Close()
 
-	idStr := strings.TrimPrefix(req.URL.Path, "/delete-teacher/")
+	idStr := req.PathValue("id")
+	if idStr == "" {
+		idStr = strings.TrimPrefix(req.URL.Path, "/delete-teachers/")
+	}
 	idInt, err := strconv.Atoi(idStr)
 	if err != nil {
+		h.Logger.Debug("delete teacher invalid id", "id", idStr, "error", err)
 		errBody := errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: fmt.Sprintf("unable to convert id from string to int: %s", err.Error()),
@@ -442,6 +465,7 @@ func (h *TeacherHandler) DeleteTeacherHandler(w http.ResponseWriter, req *http.R
 
 	err = h.Store.Teachers.DeleteById(ctx, idInt)
 	if err != nil {
+		h.Logger.Error("delete teacher failed", "id", idInt, "error", err)
 		errBody := errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: fmt.Sprintf("unable to delete the teacher: %s", err.Error()),
@@ -449,6 +473,7 @@ func (h *TeacherHandler) DeleteTeacherHandler(w http.ResponseWriter, req *http.R
 		errBody.ErrorInternalServer(w)
 		return
 	}
+	h.Logger.Info("teacher deleted", "id", idInt)
 	// set the response
 	response := &customResponse{
 		Status:  http.StatusNoContent,
@@ -467,6 +492,7 @@ func (h *TeacherHandler) DeleteMultipleTeachersHandler(w http.ResponseWriter, re
 
 	err := json.NewDecoder(req.Body).Decode(&deleteTeachers)
 	if err != nil {
+		h.Logger.Warn("delete teachers batch decode failed", "error", err)
 		errBody := errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: fmt.Sprintf("unable to decode the body json: %s", err.Error()),
@@ -476,6 +502,7 @@ func (h *TeacherHandler) DeleteMultipleTeachersHandler(w http.ResponseWriter, re
 	}
 	err = h.Store.Teachers.DeleteByIds(ctx, deleteTeachers)
 	if err != nil {
+		h.Logger.Error("delete teachers batch failed", "error", err)
 		errBody := errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: fmt.Sprintf("unable to delete the teachers: %s", err.Error()),
@@ -483,6 +510,7 @@ func (h *TeacherHandler) DeleteMultipleTeachersHandler(w http.ResponseWriter, re
 		errBody.ErrorInternalServer(w)
 		return
 	}
+	h.Logger.Info("teachers deleted", "count", len(deleteTeachers))
 	// set the response
 	response := &customResponse{
 		Status:  http.StatusNoContent,

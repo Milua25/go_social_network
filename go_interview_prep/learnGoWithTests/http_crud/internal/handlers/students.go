@@ -3,7 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +18,7 @@ import (
 type StudentHandler struct {
 	Store    sqlconnect.Storage
 	Validate *validator.Validate
+	Logger   *slog.Logger
 }
 
 // var (
@@ -56,8 +57,7 @@ func (h *StudentHandler) GetStudentsHandler(w http.ResponseWriter, r *http.Reque
 	sortBy := queryParams.Get("sort_by")
 	sortOrder := queryParams.Get("sort_order")
 
-	log.Println("Sort by:", sortBy)
-	log.Println("Sort order:", sortOrder)
+	h.Logger.Debug("query params", "sort_by", sortBy, "sort_order", sortOrder)
 
 	filter := &models.StudentFilter{
 		FirstName: queryParams.Get("first_name"),
@@ -83,6 +83,7 @@ func (h *StudentHandler) GetStudentsHandler(w http.ResponseWriter, r *http.Reque
 
 	studentsList, err := h.Store.Students.GetAll(ctx, filter, sortParams)
 	if err != nil {
+		h.Logger.Error("get students failed", "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: "Error getting the students",
@@ -110,6 +111,7 @@ func (h *StudentHandler) GetStudentByIdHandler(w http.ResponseWriter, r *http.Re
 	idStr := strings.TrimSuffix(trimPath, "/")
 	idInt, err := strconv.Atoi(idStr)
 	if err != nil {
+		h.Logger.Debug("get student by id invalid id", "id", idStr, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: "Invalid ID",
@@ -128,6 +130,7 @@ func (h *StudentHandler) GetStudentByIdHandler(w http.ResponseWriter, r *http.Re
 			errorResponse.ErrorNotFound(w)
 			return
 		}
+		h.Logger.Error("get student by id failed", "id", idInt, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: "Error getting the student",
@@ -169,6 +172,7 @@ func (h *StudentHandler) AddStudentHandler(w http.ResponseWriter, r *http.Reques
 	if r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" {
 		err := r.ParseForm()
 		if err != nil {
+			h.Logger.Warn("add student parse form failed", "error", err)
 			errorResponse := &errorResponse{
 				Status:  http.StatusBadRequest,
 				Message: "there was an error parsing the form",
@@ -178,7 +182,7 @@ func (h *StudentHandler) AddStudentHandler(w http.ResponseWriter, r *http.Reques
 		}
 		// get the form values for first_name
 		firstNames := r.Form["first_name"]
-		log.Println("first_name count:", len(firstNames), "values:", firstNames)
+		h.Logger.Debug("form first_name", "count", len(firstNames), "values", firstNames)
 
 		if len(firstNames) > 0 {
 			for index := range firstNames {
@@ -207,6 +211,7 @@ func (h *StudentHandler) AddStudentHandler(w http.ResponseWriter, r *http.Reques
 		// parse the json data (application/json)
 		err := json.NewDecoder(r.Body).Decode(&studentsList)
 		if err != nil {
+			h.Logger.Warn("add student decode json failed", "error", err)
 			errorResponse := &errorResponse{
 				Status:  http.StatusBadRequest,
 				Message: "there was an error parsing the json",
@@ -220,10 +225,10 @@ func (h *StudentHandler) AddStudentHandler(w http.ResponseWriter, r *http.Reques
 	// students[nextIdStudent] = &student
 	// nextIdStudent++
 	for _, student := range studentsList {
-		log.Println("Validating the student request body...")
+		h.Logger.Debug("validating student request body")
 		err := h.Validate.Struct(student)
 		if err != nil {
-			log.Println("Error validating the request body:", err)
+			h.Logger.Error("invalid student request body", "error", err)
 			errorResponse := &errorResponse{
 				Status:  http.StatusBadRequest,
 				Message: "Invalid request body",
@@ -231,8 +236,8 @@ func (h *StudentHandler) AddStudentHandler(w http.ResponseWriter, r *http.Reques
 			errorResponse.ErrorBadRequest(w)
 			return
 		}
-		log.Println("Student validated successfully")
-		log.Println("Creating student:", student)
+		h.Logger.Debug("student validated")
+		h.Logger.Info("creating student", "email", student.Email)
 		err = h.Store.Students.Create(ctx, student)
 		if err != nil {
 			if errors.Is(err, sqlconnect.ErrStudentDuplicateEmail) || errors.Is(err, sqlconnect.ErrStudentDuplicateFirstName) || errors.Is(err, sqlconnect.ErrStudentDuplicateLastName) {
@@ -247,10 +252,12 @@ func (h *StudentHandler) AddStudentHandler(w http.ResponseWriter, r *http.Reques
 				Status:  http.StatusInternalServerError,
 				Message: "error creating the student: " + err.Error(),
 			}
+			h.Logger.Error("create student failed", "error", err)
 			errorResponse.ErrorInternalServer(w)
 			return
 		}
 	}
+	h.Logger.Info("students created", "count", len(studentsList))
 	// create a response
 	response := &customResponse{
 		Status:  http.StatusCreated,
@@ -275,6 +282,7 @@ func (h *StudentHandler) UpdateStudentHandler(w http.ResponseWriter, r *http.Req
 	idStr := r.PathValue("id")
 	idInt, err := strconv.Atoi(idStr)
 	if err != nil {
+		h.Logger.Debug("update student invalid id", "id", idStr, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: "Invalid ID",
@@ -286,6 +294,7 @@ func (h *StudentHandler) UpdateStudentHandler(w http.ResponseWriter, r *http.Req
 	var updateStudent models.Student
 	err = json.NewDecoder(r.Body).Decode(&updateStudent)
 	if err != nil {
+		h.Logger.Warn("update student decode failed", "id", idInt, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: "Invalid student request body",
@@ -297,6 +306,7 @@ func (h *StudentHandler) UpdateStudentHandler(w http.ResponseWriter, r *http.Req
 	// validate the request body
 	err = h.Validate.Struct(updateStudent)
 	if err != nil {
+		h.Logger.Debug("update student validation failed", "id", idInt, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: "Invalid student request body",
@@ -315,7 +325,7 @@ func (h *StudentHandler) UpdateStudentHandler(w http.ResponseWriter, r *http.Req
 			errorResponse.ErrorNotFound(w)
 			return
 		}
-		log.Println(err)
+		h.Logger.Error("update student failed", "id", idInt, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: "Error updating the student",
@@ -348,6 +358,7 @@ func (h *StudentHandler) DeleteStudentHandler(w http.ResponseWriter, r *http.Req
 	idStr := r.PathValue("id")
 	idInt, err := strconv.Atoi(idStr)
 	if err != nil {
+		h.Logger.Debug("delete student invalid id", "id", idStr, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: "Invalid ID",
@@ -366,6 +377,7 @@ func (h *StudentHandler) DeleteStudentHandler(w http.ResponseWriter, r *http.Req
 			errorResponse.ErrorNotFound(w)
 			return
 		}
+		h.Logger.Error("delete student failed", "id", idInt, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: "Error deleting the student",
@@ -373,7 +385,7 @@ func (h *StudentHandler) DeleteStudentHandler(w http.ResponseWriter, r *http.Req
 		errorResponse.ErrorInternalServer(w)
 		return
 	}
-
+	h.Logger.Info("student deleted", "id", idInt)
 	// create a response
 	response := &customResponse{
 		Status:  http.StatusNoContent,
@@ -399,6 +411,7 @@ func (h *StudentHandler) DeleteMultipleStudentsHandler(w http.ResponseWriter, r 
 	var deleteStudents []int
 	err := json.NewDecoder(r.Body).Decode(&deleteStudents)
 	if err != nil {
+		h.Logger.Warn("delete students decode failed", "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: "Error parsing the request body",
@@ -416,6 +429,7 @@ func (h *StudentHandler) DeleteMultipleStudentsHandler(w http.ResponseWriter, r 
 			errorResponse.ErrorNotFound(w)
 			return
 		}
+		h.Logger.Error("delete students failed", "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: err.Error(),
@@ -423,6 +437,7 @@ func (h *StudentHandler) DeleteMultipleStudentsHandler(w http.ResponseWriter, r 
 		errorResponse.ErrorInternalServer(w)
 		return
 	}
+	h.Logger.Info("students deleted", "count", len(deleteStudents))
 
 	// create a response
 	response := &customResponse{
@@ -448,6 +463,7 @@ func (h *StudentHandler) PatchStudentHandler(w http.ResponseWriter, r *http.Requ
 	idStr := r.PathValue("id")
 	idInt, err := strconv.Atoi(idStr)
 	if err != nil {
+		h.Logger.Debug("patch student invalid id", "id", idStr, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: "Invalid ID",
@@ -458,6 +474,7 @@ func (h *StudentHandler) PatchStudentHandler(w http.ResponseWriter, r *http.Requ
 	var patchStudent map[string]interface{}
 	err = json.NewDecoder(r.Body).Decode(&patchStudent)
 	if err != nil {
+		h.Logger.Warn("patch student decode failed", "id", idInt, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: "Invalid request body",
@@ -466,6 +483,7 @@ func (h *StudentHandler) PatchStudentHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if len(patchStudent) == 0 {
+		h.Logger.Debug("patch student empty body", "id", idInt)
 		errorResponse := &errorResponse{
 			Status:  http.StatusBadRequest,
 			Message: "Request body must contain at least one field to update",
@@ -484,6 +502,7 @@ func (h *StudentHandler) PatchStudentHandler(w http.ResponseWriter, r *http.Requ
 			errorResponse.ErrorNotFound(w)
 			return
 		}
+		h.Logger.Error("patch student failed", "id", idInt, "error", err)
 		errorResponse := &errorResponse{
 			Status:  http.StatusInternalServerError,
 			Message: err.Error(),
@@ -491,7 +510,7 @@ func (h *StudentHandler) PatchStudentHandler(w http.ResponseWriter, r *http.Requ
 		errorResponse.ErrorInternalServer(w)
 		return
 	}
-	log.Println("Student patched successfully")
+	h.Logger.Info("student patched successfully", "id", idInt)
 	// create a response
 	response := &customResponse{
 		Status:  http.StatusAccepted,

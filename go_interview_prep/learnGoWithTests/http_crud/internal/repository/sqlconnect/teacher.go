@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"reflect"
 	"strconv"
 	"time"
@@ -20,14 +20,15 @@ const (
 )
 
 type teacherStorage struct {
-	db *sql.DB
+	db     *sql.DB
+	logger *slog.Logger
 }
 
 var (
 	ErrTeacherNotFound    = errors.New("teacher not found")
-	ErrDuplicateEmail    = errors.New("a teacher with that email already exists")
+	ErrDuplicateEmail     = errors.New("a teacher with that email already exists")
 	ErrDuplicateFirstName = errors.New("a teacher with that first name already exists")
-	ErrDuplicateLastName = errors.New("a teacher with that last name already exists")
+	ErrDuplicateLastName  = errors.New("a teacher with that last name already exists")
 )
 
 // func (s *teacherStorage) validate() error {
@@ -36,7 +37,7 @@ var (
 // }
 
 func (s *teacherStorage) Create(ctx context.Context, teacher *models.Teacher) error {
-	log.Println("Creating teacher:", s)
+	s.logger.Debug("creating teacher", "email", teacher.Email)
 
 	// validate := validator.New()
 	// validErr := s.validate()
@@ -54,7 +55,7 @@ func (s *teacherStorage) Create(ctx context.Context, teacher *models.Teacher) er
 	defer cancel()
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		// query row context with tx
 		var created_at, updated_at []byte
 
@@ -74,7 +75,7 @@ func (s *teacherStorage) Create(ctx context.Context, teacher *models.Teacher) er
 }
 
 func (s *teacherStorage) GetAll(ctx context.Context, filter *models.TeacherFilter, sortParams *models.TeacherSortParams) ([]*models.Teacher, error) {
-	log.Println("Getting all teachers")
+	s.logger.Debug("getting all teachers")
 	// prepare the query and use the WHERE 1=1 to avoid the if statements
 	query := `
 	SELECT ` + TeacherColumns + ` FROM teachers WHERE 1=1
@@ -85,8 +86,7 @@ func (s *teacherStorage) GetAll(ctx context.Context, filter *models.TeacherFilte
 
 	query = utils.AddSortParams(sortParams, query, "teachers")
 
-	log.Println("Query after filters and sort params:", query)
-	log.Println("Args after filters and sort params:", args)
+	s.logger.Debug("teachers query", "query", query, "args", args)
 
 	// if filter.Subject != "" {
 	// 	if len(args) == 0 {
@@ -114,7 +114,7 @@ func (s *teacherStorage) GetAll(ctx context.Context, filter *models.TeacherFilte
 	teachersList := make([]*models.Teacher, 0)
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		// query row context with tx
 
 		var created_at, updated_at []byte
@@ -148,7 +148,7 @@ func (s *teacherStorage) GetAll(ctx context.Context, filter *models.TeacherFilte
 }
 
 func (s *teacherStorage) GetById(ctx context.Context, id int) (*models.Teacher, error) {
-	log.Println("Getting teacher by id:", id)
+	s.logger.Debug("getting teacher by id", "id", id)
 	// prepare the query
 	query := `
 	SELECT ` + TeacherColumns + `
@@ -164,7 +164,7 @@ func (s *teacherStorage) GetById(ctx context.Context, id int) (*models.Teacher, 
 	var teacher models.Teacher
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		var created_at, updated_at []byte
 		err := tx.QueryRowContext(ctx, query, id).Scan(&teacher.ID, &teacher.FirstName, &teacher.LastName, &teacher.Email, &teacher.Subject, &teacher.Class, &created_at, &updated_at)
 		if err != nil {
@@ -190,7 +190,7 @@ func (s *teacherStorage) GetById(ctx context.Context, id int) (*models.Teacher, 
 }
 
 func (s *teacherStorage) UpdateById(ctx context.Context, idInt int, updateTeacher *models.Teacher) error {
-	log.Println("Updating teacher:", updateTeacher)
+	s.logger.Debug("updating teacher", "id", updateTeacher.ID)
 	updateQuery := `
 		UPDATE teachers SET first_name = ?, last_name = ?, email = ?, class = ?, subject = ? WHERE id = ?
 	`
@@ -216,7 +216,7 @@ func (s *teacherStorage) UpdateById(ctx context.Context, idInt int, updateTeache
 	existingTeacher.Subject = updateTeacher.Subject
 
 	// execute the query with tx
-	err = WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err = WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, updateQuery, existingTeacher.FirstName, existingTeacher.LastName, existingTeacher.Email, existingTeacher.Class, existingTeacher.Subject, existingTeacher.ID)
 
 		if err != nil {
@@ -228,7 +228,7 @@ func (s *teacherStorage) UpdateById(ctx context.Context, idInt int, updateTeache
 }
 
 func (s *teacherStorage) PatchById(ctx context.Context, idInt int, patchTeacher map[string]interface{}) error {
-	log.Println("Patching teacher:", patchTeacher)
+	s.logger.Debug("patching teacher", "id", idInt)
 	patchQuery := `
 	    UPDATE teachers SET first_name = ?, last_name = ?, email = ?, class = ?, subject = ? WHERE id = ?
 		`
@@ -245,39 +245,39 @@ func (s *teacherStorage) PatchById(ctx context.Context, idInt int, patchTeacher 
 	// iterate over the patch teacher
 	for key, value := range patchTeacher {
 		if !utils.IsValidTeacherField(key) {
-			log.Println("Invalid teacher field:", key)
+			s.logger.Debug("invalid teacher field skipped", "key", key)
 			continue
 		}
-		s, ok := value.(string)
+		strVal, ok := value.(string)
 		if !ok {
-			log.Println("Patch field not a string:", key, "value:", value)
+			s.logger.Debug("patch field not string skipped", "key", key, "value", value)
 			continue
 		}
 		// update the existing teacher
 		switch key {
 		case "first_name":
-			existingTeacher.FirstName = s
+			existingTeacher.FirstName = strVal
 		case "last_name":
-			existingTeacher.LastName = s
+			existingTeacher.LastName = strVal
 		case "email":
-			existingTeacher.Email = s
+			existingTeacher.Email = strVal
 		case "class":
-			existingTeacher.Class = s
+			existingTeacher.Class = strVal
 		case "subject":
-			existingTeacher.Subject = s
+			existingTeacher.Subject = strVal
 		default:
-			log.Println("Invalid teacher field:", key)
+			s.logger.Debug("invalid teacher field skipped", "key", key)
 			continue
 		}
 	}
 	// using reflect to update the existing teacher
 	val := reflect.ValueOf(existingTeacher).Elem()
-	fmt.Println("Value:", val.Type())
+	s.logger.Debug("patch reflect value type", "type", val.Type())
 
 	for key, value := range patchTeacher {
 
 		for i := 0; i < val.NumField(); i++ {
-			fmt.Println("Reflect value:", key)
+			s.logger.Debug("patch reflect key", "key", key)
 			if val.Type().Field(i).Tag.Get("json") == key {
 				if val.Field(i).CanSet() {
 					val.Field(i).Set(reflect.ValueOf(value).Convert(val.Field(i).Type()))
@@ -298,7 +298,7 @@ func (s *teacherStorage) PatchById(ctx context.Context, idInt int, patchTeacher 
 	}
 
 	// execute the query with tx
-	err = WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err = WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, patchQuery, existingTeacher.FirstName, existingTeacher.LastName, existingTeacher.Email, existingTeacher.Class, existingTeacher.Subject, existingTeacher.ID)
 
 		if err != nil {
@@ -310,14 +310,14 @@ func (s *teacherStorage) PatchById(ctx context.Context, idInt int, patchTeacher 
 }
 
 func (s *teacherStorage) DeleteById(ctx context.Context, idInt int) error {
-	log.Println("Deleting teacher:", idInt)
+	s.logger.Debug("deleting teacher", "id", idInt)
 	deleteQuery := `
 		DELETE FROM teachers WHERE id = ?
 	`
 	ctx, cancel := context.WithTimeout(ctx, QueryDurationTime)
 	defer cancel()
 
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 
 		result, err := tx.ExecContext(ctx, deleteQuery, idInt)
 		if err != nil {
@@ -330,8 +330,7 @@ func (s *teacherStorage) DeleteById(ctx context.Context, idInt int) error {
 		if rowsAffected == 0 {
 			return fmt.Errorf("delete teacher: %w", ErrTeacherNotFound)
 		}
-		log.Println("ID:", idInt, "deleted successfully")
-		log.Println("Rows affected:", rowsAffected)
+		s.logger.Info("teacher deleted", "id", idInt, "rows_affected", rowsAffected)
 		return nil
 	})
 
@@ -351,16 +350,17 @@ func (s *teacherStorage) PatchByIds(ctx context.Context, patchTeachers []map[str
 	defer cancel()
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 
 		// determine if the teacher exists for each teacher in the list
 		for _, patchTeacher := range patchTeachers {
-			log.Println("Patching teacher:", patchTeacher)
-			log.Printf("id value: %#v (type %T)\n", patchTeacher["id"], patchTeacher["id"])
-
 			var intId int
 
 			id, ok := patchTeacher["id"]
+			if !ok {
+				s.logger.Debug("patch teacher missing id skipped", "patch", patchTeacher)
+				continue
+			}
 
 			switch v := id.(type) {
 			case int:
@@ -370,22 +370,19 @@ func (s *teacherStorage) PatchByIds(ctx context.Context, patchTeachers []map[str
 			case string:
 				parsedId, err := strconv.Atoi(v)
 				if err != nil {
-					log.Println("Invalid teacher id string:", v)
+					s.logger.Debug("invalid teacher id string skipped", "value", v)
 					continue
 				}
 				intId = parsedId
 			default:
-				log.Println("Invalid teacher id type:", patchTeacher["id"])
+				s.logger.Debug("invalid teacher id type skipped", "value", patchTeacher["id"])
 				continue
 			}
 
-			// intId, ok := id.(int)
-			if !ok {
-				return fmt.Errorf("invalid teacher id: %v", intId)
-			}
+			s.logger.Debug("patching teacher in batch", "id", intId)
 
 			teacherExists, err := s.GetById(ctx, intId)
-			log.Printf("Teacher exists for id %d: %#v\n", intId, teacherExists)
+			s.logger.Debug("teacher exists for patch", "id", intId)
 
 			if err != nil {
 				return fmt.Errorf("error getting teacher by id: %w", err)
@@ -405,11 +402,11 @@ func (s *teacherStorage) PatchByIds(ctx context.Context, patchTeachers []map[str
 				for i := 0; i < teacherVal.NumField(); i++ {
 					field := teacherType.Field(i)
 					if field.Tag.Get("json") == key+",omitempty" {
-						log.Println("tag:", field.Tag.Get("json"))
+						s.logger.Debug("patch field tag", "tag", field.Tag.Get("json"))
 						if teacherVal.CanSet() {
 							teacherVal.Field(i).Set(reflect.ValueOf(value).Convert(teacherVal.Field(i).Type()))
 						} else {
-							log.Printf("Cannot set field %v to %v:", teacherVal.Type(), value)
+							s.logger.Debug("cannot set field", "type", teacherVal.Type(), "value", value)
 						}
 						break
 					}
@@ -419,14 +416,13 @@ func (s *teacherStorage) PatchByIds(ctx context.Context, patchTeachers []map[str
 			if err != nil {
 				return fmt.Errorf("error patching teacher with id %d: %w", intId, err)
 			}
-			log.Printf("Teacher with id %d patched successfully\n", intId)
-			log.Printf("Patched teacher data: %#v\n", teacherExists)
+			s.logger.Info("teacher patched", "id", intId)
 		}
 
 		return nil
 	})
 
-	log.Println("Patch Query:", patchQuery)
+	s.logger.Debug("patch query", "query", patchQuery)
 
 	if err != nil {
 		return fmt.Errorf("error patching teachers: %w", err)
@@ -443,17 +439,16 @@ func (s *teacherStorage) DeleteByIds(ctx context.Context, deleteTeachers []map[s
 	defer cancel()
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		// determine if the teacher exists for each teacher in the list
 		for _, deleteTeacher := range deleteTeachers {
-			log.Println("Deleting teacher:", deleteTeacher)
-			log.Printf("id: value: %#v (type %T)\n", deleteTeacher["id"], deleteTeacher["id"])
+			s.logger.Debug("deleting teacher in batch", "id", deleteTeacher["id"])
 
 			var intId int
 
 			id, ok := deleteTeacher["id"]
 			if !ok {
-				log.Println("id key not found in deleteTeacher:", deleteTeacher)
+				s.logger.Debug("id key not found in deleteTeacher", "map", deleteTeacher)
 				continue
 			}
 
@@ -465,12 +460,12 @@ func (s *teacherStorage) DeleteByIds(ctx context.Context, deleteTeachers []map[s
 			case string:
 				parsedId, err := strconv.Atoi(v)
 				if err != nil {
-					log.Println("Invalid teacher id string:", v)
+					s.logger.Debug("invalid teacher id string skipped", "value", v)
 					continue
 				}
 				intId = parsedId
 			default:
-				log.Println("Invalid teacher id type:", deleteTeacher["id"])
+				s.logger.Debug("invalid teacher id type in delete skipped", "value", deleteTeacher["id"])
 				continue
 			}
 			// check if the teacher exists using the same transaction

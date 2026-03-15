@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"reflect"
 	"strings"
 	"time"
@@ -22,7 +22,8 @@ var (
 )
 
 type studentStorage struct {
-	db *sql.DB
+	db     *sql.DB
+	logger *slog.Logger
 }
 
 // Create Student Route
@@ -38,7 +39,7 @@ func (s *studentStorage) Create(ctx context.Context, student *models.Student) er
 	defer cancel()
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		// query row context with tx
 		var created_at, updated_at []byte
 		// execute the query
@@ -72,8 +73,7 @@ func (s *studentStorage) GetById(ctx context.Context, idInt int) (*models.Studen
 		return nil, fmt.Errorf("error generating query")
 	}
 	query = query + " AND id = ?"
-	log.Println("Query:", query)
-	log.Println("ID:", idInt)
+	s.logger.Debug("get student by id", "query", query, "id", idInt)
 	ctx, cancel := context.WithTimeout(ctx, QueryDurationTime)
 	defer cancel()
 
@@ -81,7 +81,7 @@ func (s *studentStorage) GetById(ctx context.Context, idInt int) (*models.Studen
 	var student models.Student
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		var created_at, updated_at []byte
 		err := tx.QueryRowContext(ctx, query, idInt).Scan(&student.ID, &student.FirstName, &student.LastName, &student.Email, &student.Password, &student.Age, &student.Class, &created_at, &updated_at)
 		if err != nil {
@@ -105,7 +105,7 @@ func (s *studentStorage) GetById(ctx context.Context, idInt int) (*models.Studen
 
 // GetAll Route
 func (s *studentStorage) GetAll(ctx context.Context, filter *models.StudentFilter, sortParams *models.StudentSortParams) ([]*models.Student, error) {
-	log.Println("Getting all students")
+	s.logger.Debug("getting all students")
 
 	// prepare the query
 	query := utils.GenerateQuery("get", nil, "students")
@@ -118,8 +118,7 @@ func (s *studentStorage) GetAll(ctx context.Context, filter *models.StudentFilte
 
 	query = utils.AddSortParams(sortParams, query, "students")
 
-	log.Println("Query after filters and sort params:", query)
-	log.Println("Args after sort params:", args)
+	s.logger.Debug("students query", "query", query, "args", args)
 
 	// set the timeout for the query
 	ctx, cancel := context.WithTimeout(ctx, QueryDurationTime)
@@ -129,7 +128,7 @@ func (s *studentStorage) GetAll(ctx context.Context, filter *models.StudentFilte
 	studentsList := make([]*models.Student, 0)
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return fmt.Errorf("error getting all students: %w", err)
@@ -163,7 +162,7 @@ func (s *studentStorage) UpdateById(ctx context.Context, idInt int, updateStuden
 
 	// prepare the query
 	query := utils.GenerateQuery("update", updateStudent, "students")
-	log.Println("Update student query:", query)
+	s.logger.Debug("update student", "query", query)
 	if query == "" {
 		return fmt.Errorf("error generating query")
 	}
@@ -173,7 +172,7 @@ func (s *studentStorage) UpdateById(ctx context.Context, idInt int, updateStuden
 	defer cancel()
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, query, updateStudent.FirstName, updateStudent.LastName, updateStudent.Email, updateStudent.Password, updateStudent.Age, updateStudent.Class, idInt)
 		if err != nil {
 			return fmt.Errorf("error updating student: %w", err)
@@ -208,7 +207,7 @@ func (s *studentStorage) DeleteById(ctx context.Context, idInt int) error {
 	defer cancel()
 
 	// execute the query with tx
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, query, idInt)
 		if err != nil {
 			return fmt.Errorf("error deleting student: %w", err)
@@ -235,7 +234,7 @@ func (s *studentStorage) DeleteByIds(ctx context.Context, idInts []int) error {
 	ctx, cancel := context.WithTimeout(ctx, QueryDurationTime)
 	defer cancel()
 
-	err := WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err := WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		for _, idInt := range idInts {
 			result, err := tx.ExecContext(ctx, deleteQuery, idInt)
 			if err != nil {
@@ -302,7 +301,7 @@ func (s *studentStorage) PatchById(ctx context.Context, idInt int, patchStudent 
 		}
 	}
 
-	err = WithTx(ctx, s.db, func(tx *sql.Tx) error {
+	err = WithTx(ctx, s.db, s.logger, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, patchQuery,
 			existing.FirstName, existing.LastName, existing.Email, existing.Password, existing.Age, existing.Class, idInt)
 		if err != nil {

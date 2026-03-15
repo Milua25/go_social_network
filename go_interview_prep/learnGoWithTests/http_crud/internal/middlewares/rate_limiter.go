@@ -2,7 +2,7 @@ package middlewares
 
 import (
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -39,20 +39,20 @@ func getVisitorIP(r *http.Request) string {
 }
 
 func (rl *rateLimiter) RateLimiterMiddleware(next http.Handler) http.Handler {
-	log.Println("Rate limiter middleware initialized")
+	rl.logger.Debug("rate limiter middleware initialized", "limit", rl.limit, "reset_time", rl.resetTime)
 	type errBody struct {
 		Status  int    `json:"status"`
 		Message string `json:"message"`
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ip := getVisitorIP(r)
-		log.Println("Visitor IP:", ip)
 		rl.mu.Lock()
 		rl.visitors[ip]++
 		count := rl.visitors[ip]
 		defer rl.mu.Unlock()
 
 		if count > rl.limit {
+			rl.logger.Warn("rate limit exceeded", "ip", ip, "count", count, "limit", rl.limit, "path", r.URL.Path)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusTooManyRequests)
 			_ = json.NewEncoder(w).Encode(errBody{
@@ -84,29 +84,33 @@ func (rl *rateLimiter) RateLimiterMiddleware(next http.Handler) http.Handler {
 
 type rateLimiter struct {
 	mu        sync.Mutex
-	visitors  map[string]int // tracks the number of requests per visitor
-	limit     int            // the maximum number of requests per visitor
-	resetTime time.Duration  // the time when the rate limit will be reset
-	ticker    *time.Ticker   // the ticker to reset the visitor count
+	visitors  map[string]int  // tracks the number of requests per visitor
+	limit     int             // the maximum number of requests per visitor
+	resetTime time.Duration   // the time when the rate limit will be reset
+	ticker    *time.Ticker    // the ticker to reset the visitor count
+	logger    *slog.Logger    // logger for rate limit and reset events
 }
 
-func NewRateLimiter(limit int, resetTime time.Duration) *rateLimiter {
-
+func NewRateLimiter(limit int, resetTime time.Duration, logger *slog.Logger) *rateLimiter {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	rl := &rateLimiter{
 		visitors:  make(map[string]int),
 		limit:     limit,
 		resetTime: resetTime,
 		ticker:    time.NewTicker(resetTime),
+		logger:    logger,
 	}
 	go rl.resetVisitorCount()
-	return rl // return the rate limiter
+	return rl
 }
 
 func (rl *rateLimiter) resetVisitorCount() {
 	for range rl.ticker.C {
 		rl.mu.Lock()
-		defer rl.mu.Unlock()
 		rl.visitors = make(map[string]int)
-		log.Println("Visitor count reset")
+		rl.mu.Unlock()
+		rl.logger.Debug("rate limiter visitor count reset")
 	}
 }

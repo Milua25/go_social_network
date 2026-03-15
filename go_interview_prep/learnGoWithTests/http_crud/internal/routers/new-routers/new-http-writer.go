@@ -2,6 +2,7 @@ package newrouters
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/Milua25/go_interview_prep/learnGoWithTests/http_crud/internal/handlers"
@@ -40,14 +41,14 @@ func testMuxHandler() *http.ServeMux {
 	return newMux
 }
 
-func NewRouter(store sqlconnect.Storage, validate *validator.Validate) *http.ServeMux {
+func NewRouter(store sqlconnect.Storage, validate *validator.Validate, logger *slog.Logger) *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// root handler
 	mux.Handle("/", http.HandlerFunc(handlers.RootHandler))
 
 	// create a new teacher handler
-	teacherHandler := handlers.TeacherHandler{Store: store, Validate: validate}
+	teacherHandler := handlers.TeacherHandler{Store: store, Validate: validate, Logger: logger}
 	mux.HandleFunc("GET /teachers/", teacherHandler.GetAllTeachersHandler)
 	mux.HandleFunc("GET /teachers/{id}", teacherHandler.GetTeacherByIdHandler)
 	mux.HandleFunc("POST /create-teachers/", teacherHandler.AddTeacherHandler)
@@ -58,7 +59,7 @@ func NewRouter(store sqlconnect.Storage, validate *validator.Validate) *http.Ser
 	mux.HandleFunc("DELETE /delete-teachers/", teacherHandler.DeleteMultipleTeachersHandler)
 
 	// create a student handler
-	studentHandler := handlers.StudentHandler{Store: store, Validate: validate}
+	studentHandler := handlers.StudentHandler{Store: store, Validate: validate, Logger: logger}
 	mux.HandleFunc("GET /students", studentHandler.GetStudentsHandler)
 	mux.HandleFunc("GET /students/{id}", studentHandler.GetStudentByIdHandler)
 	mux.HandleFunc("POST /create-students/", studentHandler.AddStudentHandler)
