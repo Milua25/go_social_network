@@ -1,0 +1,42 @@
+
+services:
+  mariadb:
+    image: mariadb:10.5
+    container_name: mariadb-alpine-container
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: "password123$$1"
+      MYSQL_DATABASE: "school"
+      MYSQL_USER: "http_crud"
+      MYSQL_PASSWORD: "password123$$1"
+    ports:
+      - "3306:3306"
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    networks:
+      - mariadb_network
+  phpmyadmin:
+    image: phpmyadmin:5.2
+    container_name: phpmyadmin
+    restart: unless-stopped
+    depends_on:
+      - mariadb
+    environment:
+      - PMA_HOST=mariadb
+      - PMA_PORT=3306
+      - MYSQL_ROOT_PASSWORD=password123$$1
+    ports:
+      - "8080:80"
+    networks:
+      - mariadb_network
+
+volumes:
+  mariadb_data:
+
+networks:
+  mariadb_network:
+    driver: bridge
+
+
+#GRANT ALL PRIVILEGES ON *.* TO 'my_user'@'%' IDENTIFIED BY 'my_user_password' WITH GRANT OPTION;
+#GRANT ALL PRIVILEGES ON *.* TO 'http_crud'@'%' IDENTIFIED BY 'password123$1' WITH GRANT OPTION;
